@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>志愿者服务平台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f3;color:#1b3026;font:16px/1.55 system-ui,sans-serif}
+main{width:min(980px,100% - 32px);margin:36px auto}h1{margin:0 0 12px;font-size:clamp(28px,6vw,42px)}h2{font-size:21px;margin:0 0 12px}
+section,article{padding:16px;border:1px solid #d7e3da;background:white;border-radius:12px;margin:14px 0}
+article{background:#f9fcfa}form,.actions,nav{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+label{display:grid;gap:4px}button,input,select{font:inherit;padding:7px 10px;border-radius:7px;border:1px solid #a6b8ad;background:white;color:inherit}
+button{cursor:pointer}button[aria-current=true],.primary{background:#236245;color:white;border-color:#236245}
+button:disabled{opacity:.55;cursor:default}.error{color:#972727}p[role=status]{min-height:24px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+small{color:#4b6457}[v-cloak]{display:none}
+</style>
+<main id="app" v-cloak>
+  <h1>志愿者服务平台</h1>
+  <label>当前志愿者
+    <select v-model="user" :disabled="busy" @change="run(loadPersonal)">
+      <option value="">请选择志愿者</option>
+      <option v-for="person in volunteers" :key="person.id" :value="person.id">{{person.nickname}} · {{statuses[person.status]}}</option>
+    </select>
+  </label>
+  <p v-if="person">积分余额 {{person.points}}</p>
+  <nav aria-label="模块">
+    <button v-for="(label,key) in tabs" :key="key" :aria-current="String(tab===key)" @click="tab=key">{{label}}</button>
+  </nav>
+  <p role="status" :class="{error:failed}">{{message}}</p>
+  <section v-if="tab==='certification'">
+    <h2>志愿者认证</h2>
+    <form @submit.prevent="create('volunteers', certificate)">
+      <label>昵称<input v-model.trim="certificate.nickname" maxlength="80" required></label>
+      <label>认证说明<input v-model.trim="certificate.evidence" maxlength="500" required></label>
+      <button class="primary" :disabled="busy">提交认证</button>
+    </form>
+    <article v-for="entry in volunteers" :key="entry.id">
+      <strong>{{entry.nickname}} · {{statuses[entry.status]}}</strong>
+      <pre>{{entry.evidence}}</pre><p v-if="entry.opinion">审核意见 {{entry.opinion}}</p>
+      <div class="actions">
+        <button v-if="entry.status==='PENDING'" :disabled="busy" @click="review(entry,true)">通过</button>
+        <button v-if="entry.status==='PENDING'" :disabled="busy" @click="review(entry,false)">驳回</button>
+        <button v-if="entry.status==='REJECTED'" :disabled="busy" @click="reapply(entry)">重新提交</button>
+      </div>
+    </article>
+  </section>
+  <section v-if="tab==='activities'">
+    <h2>志愿者活动</h2>
+    <form @submit.prevent="create('activities', activity)">
+      <label>活动名称<input v-model.trim="activity.title" maxlength="120" required></label>
+      <label>日期<input v-model="activity.eventOn" type="date" required></label>
+      <label>地点<input v-model.trim="activity.location" maxlength="120" required></label>
+      <label>说明<input v-model.trim="activity.content" maxlength="2000" required></label>
+      <button class="primary" :disabled="busy">发布活动</button>
+    </form>
+  </section>
+  <section v-if="tab==='posts'">
+    <h2>社区论坛</h2>
+    <form @submit.prevent="create('posts', {...post,volunteer:user},post)">
+      <label>标题<input v-model.trim="post.title" maxlength="120" required></label>
+      <label>正文<input v-model.trim="post.content" maxlength="2000" required></label>
+      <button class="primary" :disabled="busy">发表帖子</button>
+    </form>
+  </section>
+  <section v-if="tab==='activities' || tab==='posts' || tab==='favorites'">
+    <h2>{{tab==='favorites'?'我的收藏':tab==='posts'?'帖子列表':'活动列表'}}</h2>
+    <p v-if="!cards.length">暂无记录</p>
+    <article v-for="{kind,item} in cards" :key="kind+item.id">
+      <strong>{{item.title}}</strong>
+      <p v-if="kind==='activities'">{{item.event_on}} · {{item.location}}</p>
+      <p v-else>作者 {{item.nickname}}</p>
+      <pre>{{item.content}}</pre>
+      <template v-if="kind==='activities'">
+        <p v-if="attendanceFor(item.id)">
+          {{stages[attendanceFor(item.id).stage]}}
+          <small v-if="attendanceFor(item.id).checkpoint_note"> · {{attendanceFor(item.id).checkpoint_note}}</small>
+        </p>
+        <div class="actions">
+          <button v-if="!attendanceFor(item.id)" :disabled="busy" @click="join(item)">报名</button>
+          <button v-else-if="attendanceFor(item.id).stage===0" :disabled="busy" @click="attend(item,'checkin')">签到</button>
+          <button v-else-if="attendanceFor(item.id).stage===1" :disabled="busy" @click="attend(item,'checkpoint')">活动打卡</button>
+          <button v-else-if="attendanceFor(item.id).stage===2" :disabled="busy" @click="attend(item,'checkout')">签退，领取 10 积分</button>
+        </div>
+      </template>
+      <div class="actions">
+        <button :disabled="busy" @click="favorite(kind,item)">{{saved(kind,item.id)?'取消收藏':'收藏'}}</button>
+        <button :disabled="busy" @click="run(() => readComments(kind,item))">查看评论</button>
+        <button :disabled="busy" @click="comment(kind,item)">发表评论</button>
+      </div>
+      <p v-for="reply in comments[kind+item.id]" :key="reply.id">{{reply.nickname}}：{{reply.content}}</p>
+    </article>
+  </section>
+  <section v-if="tab==='mall'">
+    <h2>积分商城</h2>
+    <form @submit.prevent="create('goods', good)">
+      <label>商品名称<input v-model.trim="good.title" maxlength="120" required></label>
+      <label>所需积分<input v-model.number="good.cost" type="number" min="1" required></label>
+      <label>库存<input v-model.number="good.stock" type="number" min="0" required></label>
+      <button class="primary" :disabled="busy">上架商品</button>
+    </form>
+    <article v-for="item in goods" :key="item.id">
+      <strong>{{item.title}}</strong><p>{{item.cost}} 积分 · 库存 {{item.stock}}</p>
+      <button :disabled="busy || item.stock<=0" @click="redeem(item)">兑换一件</button>
+    </article>
+    <h2>我的兑换</h2>
+    <p v-if="!redemptions.length">暂无兑换记录</p>
+    <p v-for="item in redemptions" :key="item.id">{{item.title}} · {{item.cost}} 积分 · {{item.redeemed_at}}</p>
+  </section>
+</main>
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script>
+Vue.createApp({
+  data:()=>({tab:'certification',tabs:{certification:'认证信息',activities:'志愿者活动',posts:'社区论坛',favorites:'我的收藏',mall:'积分商城'},
+    statuses:{PENDING:'待认证',APPROVED:'已通过',REJECTED:'已驳回'},stages:['已报名','已签到','已打卡','已签退'],
+    certificate:{nickname:'',evidence:''},activity:{title:'',eventOn:'',location:'',content:''},
+    post:{title:'',content:''},good:{title:'',cost:'',stock:''},user:'',message:'',failed:false,busy:false,
+    volunteers:[],activities:[],posts:[],goods:[],attendance:[],favorites:[],redemptions:[],comments:{}}),
+  computed:{
+    person(){return this.volunteers.find(item=>item.id===this.user);},
+    cards(){
+      const kinds=this.tab==='favorites'?['activities','posts']:[this.tab];
+      return kinds.flatMap(kind=>this[kind].filter(item=>this.tab!=='favorites'||this.saved(kind,item.id)).map(item=>({kind,item})));
+    },
+  },
+  mounted(){this.run(this.refresh);},
+  methods:{
+    async api(path,method='GET',body){
+      const reply=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(!reply.ok){const error=await reply.json().catch(()=>({}));throw Error(error.error||'请求失败（HTTP '+reply.status+'）');}
+      if(method==='GET')return reply.json();
+    },
+    async run(action){
+      if(this.busy)return;
+      this.busy=true;this.message='';this.failed=false;
+      try{await action();}catch(error){this.message=error.message;this.failed=true;}finally{this.busy=false;}
+    },
+    async refresh(){
+      const names=['volunteers','activities','posts','goods'];
+      const lists=await Promise.all(names.map(key=>this.api(key)));
+      names.forEach((key,index)=>this[key]=lists[index]);
+      await this.loadPersonal();
+    },
+    async loadPersonal(){
+      const names=['attendance','favorites','redemptions'];
+      const values=this.user?await Promise.all(names.map(key=>this.api(key+this.query()))):[[],[],[]];
+      names.forEach((key,index)=>this[key]=values[index]);
+    },
+    query(){return '?volunteer='+encodeURIComponent(this.user);},
+    requireUser(){if(!this.person || this.person.status!=='APPROVED')throw Error('请选择已通过认证的志愿者');},
+    attendanceFor(id){return this.attendance.find(item=>item.activity_id===id);},
+    saved(kind,id){return this.favorites.some(item=>item.kind===kind&&item.target_id===id);},
+    create(path,body,form=body){return this.run(async()=>{
+      if(path==='posts')this.requireUser();
+      await this.api(path,'POST',body);
+      Object.keys(form).forEach(key=>form[key]='');await this.refresh();this.message='已保存';
+    });},
+    review(entry,approved){
+      const opinion=prompt('填写审核意见');
+      if(!opinion?.trim())return;
+      return this.run(async()=>{await this.api('volunteers/'+entry.id+'/review','POST',{approved,opinion});await this.refresh();this.message='审核已保存';});
+    },
+    reapply(entry){
+      const evidence=prompt('填写补充认证说明',entry.evidence);
+      if(!evidence?.trim())return;
+      return this.run(async()=>{await this.api('volunteers/'+entry.id,'PUT',{evidence});await this.refresh();this.message='已重新提交';});
+    },
+    join(item){return this.run(async()=>{this.requireUser();await this.api('activities/'+item.id+'/join'+this.query(),'POST');await this.loadPersonal();this.message='报名成功';});},
+    attend(item,action){return this.run(async()=>{
+      this.requireUser();
+      const note=action==='checkpoint'?prompt('填写活动打卡说明'):undefined;
+      if(action==='checkpoint'&&!note?.trim())return;
+      await this.api('activities/'+item.id+'/attendance/'+action+this.query(),'POST',note?{note}:undefined);
+      await this.refresh();this.message=action==='checkout'?'已签退并获得 10 积分':'活动记录已保存';
+    });},
+    favorite(kind,item){return this.run(async()=>{
+      this.requireUser();const wanted=!this.saved(kind,item.id);
+      await this.api('interactions/'+kind+'/'+item.id+'/favorite'+this.query()+'&saved='+wanted,'PUT');
+      await this.loadPersonal();this.message=wanted?'已收藏':'已取消收藏';
+    });},
+    async readComments(kind,item){this.comments[kind+item.id]=await this.api('interactions/'+kind+'/'+item.id+'/comments');},
+    comment(kind,item){return this.run(async()=>{
+      this.requireUser();const content=prompt('填写评论');
+      if(!content?.trim())return;
+      await this.api('interactions/'+kind+'/'+item.id+'/comments','POST',{volunteer:this.user,content});
+      await this.readComments(kind,item);this.message='评论已发布';
+    });},
+    redeem(item){return this.run(async()=>{
+      this.requireUser();if(!confirm('确认使用 '+item.cost+' 积分兑换？'))return;
+      await this.api('goods/'+item.id+'/redeem'+this.query(),'POST');await this.refresh();this.message='兑换成功';
+    });},
+  },
+}).mount('#app');
+</script>
+</html>

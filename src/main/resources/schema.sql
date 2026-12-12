@@ -1,0 +1,36 @@
+CREATE TABLE IF NOT EXISTS volunteers (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, nickname VARCHAR(80) NOT NULL UNIQUE,
+  evidence VARCHAR(500) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+  opinion VARCHAR(500), points INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS activities (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(120) NOT NULL,
+  content VARCHAR(2000) NOT NULL, location VARCHAR(120) NOT NULL, event_on DATE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attendance (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, volunteer_id BIGINT NOT NULL, activity_id BIGINT NOT NULL,
+  stage INT NOT NULL DEFAULT 0, checkin_at TIMESTAMP NULL, checkpoint_at TIMESTAMP NULL,
+  checkout_at TIMESTAMP NULL, checkpoint_note VARCHAR(500), UNIQUE (volunteer_id, activity_id),
+  FOREIGN KEY (volunteer_id) REFERENCES volunteers(id), FOREIGN KEY (activity_id) REFERENCES activities(id)
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, volunteer_id BIGINT NOT NULL,
+  title VARCHAR(120) NOT NULL, content VARCHAR(2000) NOT NULL,
+  FOREIGN KEY (volunteer_id) REFERENCES volunteers(id)
+);
+CREATE TABLE IF NOT EXISTS goods (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(120) NOT NULL, cost INT NOT NULL, stock INT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS redemptions (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, volunteer_id BIGINT NOT NULL, good_id BIGINT NOT NULL,
+  cost INT NOT NULL, redeemed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (volunteer_id) REFERENCES volunteers(id), FOREIGN KEY (good_id) REFERENCES goods(id)
+);
+CREATE TABLE IF NOT EXISTS favorites (
+  volunteer_id BIGINT NOT NULL, kind VARCHAR(12) NOT NULL, target_id BIGINT NOT NULL,
+  PRIMARY KEY (volunteer_id, kind, target_id), FOREIGN KEY (volunteer_id) REFERENCES volunteers(id)
+);
+CREATE TABLE IF NOT EXISTS comments (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, volunteer_id BIGINT NOT NULL, kind VARCHAR(12) NOT NULL,
+  target_id BIGINT NOT NULL, content VARCHAR(500) NOT NULL, FOREIGN KEY (volunteer_id) REFERENCES volunteers(id)
+);
